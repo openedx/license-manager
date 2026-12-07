@@ -6,18 +6,19 @@ import tempfile
 # API GATEWAY Settings
 API_GATEWAY_URL = 'api.gateway.url'
 
-# IN-MEMORY TEST DATABASE
+# In-memory SQLite by default. The MySQL migration check in CI
+# (.github/workflows/mysql8-migrations-check.yml) overrides these through the
+# DB_* environment variables to point at a real MySQL 8 server.
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': ':memory:',
-        'USER': '',
-        'PASSWORD': '',
-        'HOST': '',
-        'PORT': '',
+        'ENGINE': os.environ.get('DB_ENGINE', 'django.db.backends.sqlite3'),
+        'NAME': os.environ.get('DB_NAME', ':memory:'),
+        'USER': os.environ.get('DB_USER', ''),
+        'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+        'HOST': os.environ.get('DB_HOST', ''),
+        'PORT': os.environ.get('DB_PORT', ''),
     },
 }
-# END IN-MEMORY TEST DATABASE
 
 # BEGIN CELERY
 CELERY_TASK_ALWAYS_EAGER = True
