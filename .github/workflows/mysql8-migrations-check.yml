@@ -16,46 +16,64 @@ jobs:
       matrix:
         os: [ ubuntu-latest ]
         python-version: [ 3.12 ]
+        mysql-version: [ "8" ]
+    # MySQL runs as a service container instead of the runner image's
+    # preinstalled server, so the check doesn't depend on which MySQL the
+    # image ships (8.0 on ubuntu-24.04, 8.4 on ubuntu-26.04) or on how it is
+    # started. See https://github.com/openedx/public-engineering/issues/577.
+    services:
+      mysql:
+        image: mysql:${{ matrix.mysql-version }}
+        ports:
+          - 3306:3306
+        env:
+          MYSQL_DATABASE: "edxapp"
+          MYSQL_USER: "edxapp001"
+          MYSQL_PASSWORD: "password"
+          MYSQL_RANDOM_ROOT_PASSWORD: true
+        # Ping over TCP, not the socket. On first start the image creates the
+        # database and user using a temporary server with networking turned off,
+        # so a socket ping can report healthy before MySQL accepts connections.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
 
     steps:
     - name: Checkout repo
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+    # mysqlclient has no Linux wheels, so uv builds it from source and needs
+    # the client headers. --no-upgrade leaves the image's own MySQL packages
+    # alone: upgrading the client pulls in a mysql-server upgrade whose
+    # post-install script fails on ubuntu-26.04 runners.
     - name: Install system packages
       run: |
         sudo apt-get update
-        sudo apt-get install -y libxmlsec1-dev
+        sudo apt-get install -y --no-upgrade libmysqlclient-dev mysql-client pkg-config
+
     - name: Install uv
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         enable-cache: true
         python-version: ${{ matrix.python-version }}
 
-    - name: Ubuntu and sql versions
+    - name: Verify mysql db credentials
       run: |
-        lsb_release -a
-        mysql -V
-    - name: Install Python Dependencies
+        mysql -h 127.0.0.1 -uedxapp001 -ppassword -e "select version();" edxapp
+
+    - name: Install Python dependencies
       run: |
-        uv sync --group production --group mysql8 --no-binary-package mysqlclient --no-binary-package xmlsec
-    - name: Initiate services
-      run: |
-        sudo /etc/init.d/mysql start
-    - name: Reset mysql password
-      run: |
-        cat <<EOF | mysql -h 127.0.0.1 -u root --password=root
-          UPDATE mysql.user SET authentication_string = null WHERE user = 'root';
-          FLUSH PRIVILEGES;
-        EOF
+        uv sync --locked --group production --no-binary-package mysqlclient
+
     - name: Run migrations
       env:
-        DB_ENGINE: "django.db.backends.mysql"
-        DB_NAME: "license_manager"
-        DB_USER: root
-        DB_PASSWORD:
-        DB_HOST: localhost
+        DB_ENGINE: django.db.backends.mysql
+        DB_NAME: edxapp
+        DB_USER: edxapp001
+        DB_PASSWORD: password
+        DB_HOST: 127.0.0.1
         DB_PORT: 3306
       run: |
-        echo "CREATE DATABASE IF NOT EXISTS license_manager;" | sudo mysql -u root
-        echo "Running the migrations"
-        uv run python manage.py migrate --settings=license_manager.settings.test
+        uv run --no-sync python manage.py migrate --noinput --settings=license_manager.settings.test
